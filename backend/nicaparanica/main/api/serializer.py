@@ -67,9 +67,10 @@ class UserSerializer(serializers.ModelSerializer):
         return instance
 
 class StudentSerializer(serializers.ModelSerializer):
-    # Exponemos también el email del usuario vinculado
+    # Exponemos tambi?n el email del usuario vinculado
     user_email = serializers.EmailField(source="user.email", read_only=True)
-    # Añadimos este campo para obtener el texto legible
+    username = serializers.CharField(source="user.username", read_only=True)
+    # A?adimos este campo para obtener el texto legible
     gender_display = serializers.CharField(source="get_gender_display", read_only=True)
 
     class Meta:
@@ -80,6 +81,7 @@ class StudentSerializer(serializers.ModelSerializer):
             "last_name",
             "correo_std",   # correo guardado en el modelo Student
             "user_email",   # correo del auth_user vinculado
+            "username",
             "fecha_nac",
             "city_std",
             "gender",
@@ -87,6 +89,20 @@ class StudentSerializer(serializers.ModelSerializer):
             "is_active",
             "user",         #importante para vincular al usuario
         ]
+
+    def validate_is_active(self, value):
+        request = self.context.get('request')
+        if request and not (request.user.is_staff or request.user.is_superuser):
+            if self.instance and value != self.instance.is_active:
+                raise serializers.ValidationError('No tienes permisos para cambiar tu estado.')
+        return value
+
+    def validate_user(self, value):
+        request = self.context.get('request')
+        if request and not (request.user.is_staff or request.user.is_superuser):
+            if self.instance and value != self.instance.user:
+                raise serializers.ValidationError('No tienes permisos para cambiar la cuenta vinculada.')
+        return value
 
 class TutorSerializer(serializers.ModelSerializer):
     gender_display = serializers.CharField(source='get_gender_display', read_only=True)
@@ -160,6 +176,7 @@ class MatriculaSerializer(serializers.ModelSerializer):
     curso_codigo = serializers.CharField(source="id_curso.codigo_curso", read_only=True)
     curso_year = serializers.IntegerField(source="id_curso.year_curso", read_only=True)
     curso_semestre = serializers.IntegerField(source="id_curso.semestre_curso", read_only=True)
+    curso_creditos = serializers.IntegerField(source="id_curso.creditos_curso", read_only=True)
     profesor_nombre = serializers.SerializerMethodField()
 
     def get_profesor_nombre(self, obj):
@@ -186,9 +203,11 @@ class MatriculaSerializer(serializers.ModelSerializer):
             "curso_codigo",
             "curso_year",
             "curso_semestre",
+            "curso_creditos",
             "profesor_nombre",
             "semestre",
             "estado",
+            "fecha_matricula",
         ]
 
     def validate_semestre(self, value):

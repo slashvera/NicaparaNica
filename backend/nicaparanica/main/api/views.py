@@ -50,12 +50,20 @@ class StudentViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Solo los administradores pueden crear estudiantes.")
         serializer.save()
 
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get", "patch", "put"])
     def me(self, request):
-        if hasattr(request.user, "student_profile"):
-            serializer = self.get_serializer(request.user.student_profile)
-            return Response(serializer.data)
-        return Response({"detail": "No es estudiante"}, status=404)
+        if not hasattr(request.user, "student_profile"):
+            return Response({"detail": "No es estudiante"}, status=404)
+
+        student = request.user.student_profile
+        partial = request.method == "PATCH"
+        if request.method in ("PATCH", "PUT"):
+            serializer = self.get_serializer(student, data=request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        else:
+            serializer = self.get_serializer(student)
+        return Response(serializer.data)
 
 
 class TutorViewSet(viewsets.ModelViewSet):
@@ -105,41 +113,33 @@ class CursoViewSet(viewsets.ModelViewSet):
 
 class MatriculaViewSet(viewsets.ModelViewSet):
     serializer_class = MatriculaSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
         user = self.request.user
-
-        # Admin ve todas las matrículas
         if user.is_superuser or user.is_staff:
             return Matricula.objects.all()
-
-        # Estudiante ve solo sus matrículas
         if hasattr(user, "student_profile"):
             return Matricula.objects.filter(id_std=user.student_profile)
-
-        # Tutor ve solo matrículas de sus cursos
         if hasattr(user, "tutor_profile"):
             return Matricula.objects.filter(id_curso__id_tutor=user.tutor_profile)
-
         return Matricula.objects.none()
 
     def perform_create(self, serializer):
         user = self.request.user
-
-        # Admin/staff can create any enrollment
         if user.is_superuser or user.is_staff:
             serializer.save()
             return
-
-        # Students can only enroll themselves
         if hasattr(user, "student_profile"):
             serializer.save(id_std=user.student_profile)
             return
-
-        raise PermissionDenied("No tienes permisos para crear matrículas.")
+        raise PermissionDenied("No tienes permisos para crear matr?culas.")
 
 class NotaViewSet(viewsets.ModelViewSet):
     serializer_class = NotaSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "put", "patch", "head", "options"]
 
     def get_queryset(self):
         user = self.request.user
@@ -162,4 +162,17 @@ class NotaViewSet(viewsets.ModelViewSet):
             serializer.save()
             return
 
-        raise PermissionDenied("No tienes permisos para crear notas para esta matrícula.")
+        raise PermissionDenied("No tienes permisos para crear notas para esta matr?cula.")
+
+    def perform_update(self, serializer):
+        user = self.request.user
+        if user.is_superuser or user.is_staff:
+            serializer.save()
+            return
+
+        matricula = serializer.instance.id_matricula
+        if hasattr(user, "tutor_profile") and matricula and matricula.id_curso.id_tutor_id == user.tutor_profile.id_tutor:
+            serializer.save()
+            return
+
+        raise PermissionDenied("No tienes permisos para editar esta nota.")
