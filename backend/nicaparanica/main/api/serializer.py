@@ -90,6 +90,8 @@ class StudentSerializer(serializers.ModelSerializer):
 
 class TutorSerializer(serializers.ModelSerializer):
     gender_display = serializers.CharField(source='get_gender_display', read_only=True)
+    user_email = serializers.EmailField(source='user.email', read_only=True)
+    username = serializers.CharField(source='user.username', read_only=True)
 
     class Meta:
         model = Tutor
@@ -102,7 +104,23 @@ class TutorSerializer(serializers.ModelSerializer):
             'gender_display',
             'is_active',
             'user',
+            'user_email',
+            'username',
         ]
+
+    def validate_is_active(self, value):
+        request = self.context.get('request')
+        if request and not (request.user.is_staff or request.user.is_superuser):
+            if self.instance and value != self.instance.is_active:
+                raise serializers.ValidationError('No tienes permisos para cambiar tu estado.')
+        return value
+
+    def validate_user(self, value):
+        request = self.context.get('request')
+        if request and not (request.user.is_staff or request.user.is_superuser):
+            if self.instance and value != self.instance.user:
+                raise serializers.ValidationError('No tienes permisos para cambiar la cuenta vinculada.')
+        return value
 
 class CursoSerializer(serializers.ModelSerializer):
     def validate_year_curso(self, value):
@@ -137,13 +155,23 @@ class CursoSerializer(serializers.ModelSerializer):
 class MatriculaSerializer(serializers.ModelSerializer):
     estudiante_nombre = serializers.CharField(source="id_std.first_name", read_only=True)
     estudiante_apellido = serializers.CharField(source="id_std.last_name", read_only=True)
+    estudiante_correo = serializers.SerializerMethodField()
     nombre_curso = serializers.CharField(source="id_curso.nombre_curso", read_only=True)
+    curso_codigo = serializers.CharField(source="id_curso.codigo_curso", read_only=True)
+    curso_year = serializers.IntegerField(source="id_curso.year_curso", read_only=True)
+    curso_semestre = serializers.IntegerField(source="id_curso.semestre_curso", read_only=True)
     profesor_nombre = serializers.SerializerMethodField()
 
     def get_profesor_nombre(self, obj):
         if obj.id_curso and obj.id_curso.id_tutor:
             return f"{obj.id_curso.id_tutor.first_name} {obj.id_curso.id_tutor.last_name}"
         return None
+
+    def get_estudiante_correo(self, obj):
+        student = obj.id_std
+        if not student:
+            return None
+        return student.correo_std or getattr(student.user, "email", None)
 
     class Meta:
         model = Matricula
@@ -152,8 +180,12 @@ class MatriculaSerializer(serializers.ModelSerializer):
             "id_std",
             "estudiante_nombre",
             "estudiante_apellido",
+            "estudiante_correo",
             "id_curso",
             "nombre_curso",
+            "curso_codigo",
+            "curso_year",
+            "curso_semestre",
             "profesor_nombre",
             "semestre",
             "estado",
@@ -179,6 +211,19 @@ class NotaSerializer(serializers.ModelSerializer):
     id_std = serializers.IntegerField(source="id_matricula.id_std.id_std", read_only=True)
     first_name = serializers.CharField(source="id_matricula.id_std.first_name", read_only=True)
     last_name = serializers.CharField(source="id_matricula.id_std.last_name", read_only=True)
+    id_curso = serializers.IntegerField(source="id_matricula.id_curso.id_curso", read_only=True)
+    nombre_curso = serializers.CharField(source="id_matricula.id_curso.nombre_curso", read_only=True)
+    curso_codigo = serializers.CharField(source="id_matricula.id_curso.codigo_curso", read_only=True)
+    semestre = serializers.IntegerField(source="id_matricula.semestre", read_only=True)
+    estado = serializers.CharField(source="id_matricula.estado", read_only=True)
+    promedio = serializers.SerializerMethodField()
+
+    def get_promedio(self, obj):
+        valores = [obj.parcial_1, obj.parcial_2, obj.examen_final]
+        notas = [float(v) for v in valores if v is not None]
+        if not notas:
+            return None
+        return round(sum(notas) / len(notas), 2)
 
     class Meta:
         model = Nota
@@ -188,9 +233,15 @@ class NotaSerializer(serializers.ModelSerializer):
             "id_std",
             "first_name",
             "last_name",
+            "id_curso",
+            "nombre_curso",
+            "curso_codigo",
+            "semestre",
+            "estado",
             "parcial_1",
             "parcial_2",
             "examen_final",
+            "promedio",
         ]
 
     def validate(self, attrs):

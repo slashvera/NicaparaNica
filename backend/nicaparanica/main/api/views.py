@@ -76,6 +76,21 @@ class TutorViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Solo los administradores pueden crear tutores.")
         serializer.save()
 
+    @action(detail=False, methods=["get", "patch", "put"])
+    def me(self, request):
+        if not hasattr(request.user, "tutor_profile"):
+            return Response({"detail": "No es tutor"}, status=404)
+
+        tutor = request.user.tutor_profile
+        partial = request.method == "PATCH"
+        if request.method in ("PATCH", "PUT"):
+            serializer = self.get_serializer(tutor, data=request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        else:
+            serializer = self.get_serializer(tutor)
+        return Response(serializer.data)
+
 class CursoViewSet(viewsets.ModelViewSet):
     serializer_class = CursoSerializer
     permission_classes = [IsAuthenticated, IsAdminOrReadOnly]

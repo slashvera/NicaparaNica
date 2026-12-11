@@ -176,3 +176,104 @@ class ValidationTests(APITestCase):
         response = self.client.post(reverse("cursos-list"), payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("semestre_curso", response.data)
+
+class TutorProfileTests(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            username="admin3", email="admin3@example.com", password="AdminPass123!"
+        )
+        self.tutor_user = User.objects.create_user(
+            username="tutor_me", email="tutor_me@example.com", password="TutorPass123!"
+        )
+        self.tutor = Tutor.objects.create(
+            first_name="Ana",
+            last_name="Lopez",
+            correo_tutor="ana@example.com",
+            gender="F",
+            user=self.tutor_user,
+            is_active=True,
+        )
+
+    def test_tutor_me_get(self):
+        self.client.force_authenticate(user=self.tutor_user)
+        response = self.client.get(reverse("tutors-me"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["correo_tutor"], "ana@example.com")
+        self.assertEqual(response.data["username"], "tutor_me")
+        self.assertEqual(response.data["user_email"], "tutor_me@example.com")
+
+    def test_tutor_me_patch_updates_profile_but_not_status(self):
+        self.client.force_authenticate(user=self.tutor_user)
+        response = self.client.patch(
+            reverse("tutors-me"),
+            {"first_name": "Ana Maria", "correo_tutor": "nuevo@example.com", "is_active": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("is_active", response.data)
+
+        ok = self.client.patch(
+            reverse("tutors-me"),
+            {"first_name": "Ana Maria", "correo_tutor": "nuevo@example.com", "gender": "F"},
+            format="json",
+        )
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
+        self.tutor.refresh_from_db()
+        self.assertEqual(self.tutor.first_name, "Ana Maria")
+        self.assertEqual(self.tutor.correo_tutor, "nuevo@example.com")
+        self.assertTrue(self.tutor.is_active)
+
+    def test_tutor_me_requires_tutor_profile(self):
+        no_profile = User.objects.create_user(
+            username="noprof", email="noprof@example.com", password="TutorPass123!"
+        )
+        self.client.force_authenticate(user=no_profile)
+        response = self.client.get(reverse("tutors-me"))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class SerializerShapeTests(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            username="admin4", email="admin4@example.com", password="AdminPass123!"
+        )
+        self.student_user = User.objects.create_user(
+            username="std_shape", email="std_shape@example.com", password="StudentPass123!"
+        )
+        self.tutor_user = User.objects.create_user(
+            username="tutor_shape", email="tutor_shape@example.com", password="TutorPass123!"
+        )
+        self.student = Student.objects.create(
+            first_name="Stu", last_name="Shape", correo_std="stu@example.com", user=self.student_user
+        )
+        self.tutor = Tutor.objects.create(
+            first_name="Tut", last_name="Shape", user=self.tutor_user
+        )
+        self.curso = Curso.objects.create(
+            codigo_curso="ENG101",
+            nombre_curso="English",
+            year_curso=2026,
+            semestre_curso=1,
+            creditos_curso=3,
+            id_tutor=self.tutor,
+        )
+        self.matricula = Matricula.objects.create(
+            id_std=self.student, id_curso=self.curso, semestre=1, estado="ACTIVA"
+        )
+        self.nota = Nota.objects.create(
+            id_matricula=self.matricula, parcial_1=80, parcial_2=90, examen_final=100
+        )
+
+    def test_matricula_and_nota_expose_tutor_fields(self):
+        self.client.force_authenticate(user=self.admin)
+        m = self.client.get(reverse("matriculas-detail", args=[self.matricula.id_matricula]))
+        self.assertEqual(m.status_code, status.HTTP_200_OK)
+        self.assertEqual(m.data["estudiante_correo"], "stu@example.com")
+        self.assertEqual(m.data["curso_codigo"], "ENG101")
+        self.assertEqual(m.data["curso_year"], 2026)
+
+        n = self.client.get(reverse("nota-detail", args=[self.nota.id_nota]))
+        self.assertEqual(n.status_code, status.HTTP_200_OK)
+        self.assertEqual(n.data["nombre_curso"], "English")
+        self.assertEqual(n.data["id_curso"], self.curso.id_curso)
+        self.assertEqual(n.data["promedio"], 90.0)
