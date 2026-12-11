@@ -23,8 +23,8 @@ class MytokenObtainPairSerializer(TokenObtainPairSerializer):
         return data
 
 class UserSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, required=True, min_length=8)
-    confirm_password = serializers.CharField(write_only=True, required=True)
+    password = serializers.CharField(write_only=True, required=False, min_length=8, allow_blank=False)
+    confirm_password = serializers.CharField(write_only=True, required=False, allow_blank=False)
 
     class Meta:
         model = User
@@ -35,14 +35,36 @@ class UserSerializer(serializers.ModelSerializer):
         }
 
     def validate(self, data):
-        if data.get('password') != data.get('confirm_password'):
-            raise serializers.ValidationError({"password": "Passwords do not match."})
+        password = data.get('password')
+        confirm = data.get('confirm_password')
+
+        # On create, password is required
+        if self.instance is None and not password:
+            raise serializers.ValidationError({"password": "La contrase?a es obligatoria."})
+
+        # If either password field is provided, require both and match
+        if password or confirm:
+            if not password or not confirm:
+                raise serializers.ValidationError({"confirm_password": "Debes confirmar la contrase?a."})
+            if password != confirm:
+                raise serializers.ValidationError({"password": "Las contrase?as no coinciden."})
+
         return data
 
     def create(self, validated_data):
-        validated_data.pop('confirm_password')
+        validated_data.pop('confirm_password', None)
         user = User.objects.create_user(**validated_data)
         return user
+
+    def update(self, instance, validated_data):
+        validated_data.pop('confirm_password', None)
+        password = validated_data.pop('password', None)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        if password:
+            instance.set_password(password)
+        instance.save()
+        return instance
 
 class StudentSerializer(serializers.ModelSerializer):
     # Exponemos también el email del usuario vinculado
@@ -71,12 +93,21 @@ class TutorSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Tutor
-        fields = '__all__'
+        fields = [
+            'id_tutor',
+            'first_name',
+            'last_name',
+            'correo_tutor',
+            'gender',
+            'gender_display',
+            'is_active',
+            'user',
+        ]
 
 class CursoSerializer(serializers.ModelSerializer):
     def validate_year_curso(self, value):
         if value < 2000 or value > 2100:
-            raise serializers.ValidationError("El year del curso debe estar entre 2000 y 2100.")
+            raise serializers.ValidationError("El a?o del curso debe estar entre 2000 y 2100.")
         return value
 
     def validate_semestre_curso(self, value):
