@@ -88,7 +88,9 @@ class StudentSerializer(serializers.ModelSerializer):
             "gender_display",
             "is_active",
             "user",         #importante para vincular al usuario
+            "deleted_at",
         ]
+        read_only_fields = ["deleted_at"]
 
     def validate_is_active(self, value):
         request = self.context.get('request')
@@ -122,7 +124,9 @@ class TutorSerializer(serializers.ModelSerializer):
             'user',
             'user_email',
             'username',
+            'deleted_at',
         ]
+        read_only_fields = ['deleted_at']
 
     def validate_is_active(self, value):
         request = self.context.get('request')
@@ -167,6 +171,7 @@ class CursoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Curso
         fields = '__all__'
+        read_only_fields = ['deleted_at']
 
 class MatriculaSerializer(serializers.ModelSerializer):
     estudiante_nombre = serializers.CharField(source="id_std.first_name", read_only=True)
@@ -208,7 +213,16 @@ class MatriculaSerializer(serializers.ModelSerializer):
             "semestre",
             "estado",
             "fecha_matricula",
+            "deleted_at",
         ]
+        read_only_fields = ["deleted_at"]
+
+    def to_internal_value(self, data):
+        # Acepta "Activa"/"activa" y lo normaliza a los valores del contrato.
+        if isinstance(data, dict) and data.get("estado") is not None:
+            data = data.copy()
+            data["estado"] = str(data["estado"]).strip().upper()
+        return super().to_internal_value(data)
 
     def validate_semestre(self, value):
         if value not in (1, 2):
@@ -216,14 +230,30 @@ class MatriculaSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        id_std = attrs.get("id_std")
-        id_curso = attrs.get("id_curso")
-        semestre = attrs.get("semestre")
-        existing = Matricula.objects.filter(id_std=id_std, id_curso=id_curso, semestre=semestre)
-        if self.instance:
-            existing = existing.exclude(pk=self.instance.pk)
+        request = self.context.get("request")
+        instance = self.instance
+
+        id_std = attrs.get("id_std", getattr(instance, "id_std", None))
+        id_curso = attrs.get("id_curso", getattr(instance, "id_curso", None))
+        semestre = attrs.get("semestre", getattr(instance, "semestre", None))
+
+        if request and not (request.user.is_staff or request.user.is_superuser):
+            id_std = getattr(request.user, "student_profile", id_std)
+
+        if not (id_std and id_curso and semestre):
+            return attrs
+
+        # Solo puede existir una matrícula ACTIVA por estudiante, curso y semestre.
+        # Una matrícula dada de baja (INACTIVA) se reactiva en lugar de duplicarse.
+        existing = Matricula.objects.filter(
+            id_std=id_std, id_curso=id_curso, semestre=semestre, estado="ACTIVA"
+        )
+        if instance is not None:
+            existing = existing.exclude(pk=instance.pk)
         if existing.exists():
-            raise serializers.ValidationError("Ya existe una matrícula para este estudiante, curso y semestre.")
+            raise serializers.ValidationError(
+                "Ya existe una matrícula activa para este estudiante, curso y semestre."
+            )
         return attrs
 
 class NotaSerializer(serializers.ModelSerializer):
@@ -261,7 +291,9 @@ class NotaSerializer(serializers.ModelSerializer):
             "parcial_2",
             "examen_final",
             "promedio",
+            "deleted_at",
         ]
+        read_only_fields = ["deleted_at"]
 
     def validate(self, attrs):
         for field in ("parcial_1", "parcial_2", "examen_final"):

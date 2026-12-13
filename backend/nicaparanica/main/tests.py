@@ -56,7 +56,7 @@ class AuthorizationTests(APITestCase):
             id_std=self.student_1,
             id_curso=self.curso,
             semestre=1,
-            estado="Activa",
+            estado="ACTIVA",
         )
 
     def test_student_only_sees_own_profile(self):
@@ -108,7 +108,7 @@ class AuthorizationTests(APITestCase):
             id_std=self.student_2,
             id_curso=other_course,
             semestre=1,
-            estado="Activa",
+            estado="ACTIVA",
         )
         self.client.force_authenticate(user=self.tutor_user)
         payload = {
@@ -346,7 +346,9 @@ class StudentProfileAndPermissionTests(APITestCase):
         url = reverse("matriculas-detail", args=[self.matricula.id_matricula])
         patch = self.client.patch(url, {"estado": "INACTIVA"}, format="json")
         delete = self.client.delete(url)
-        self.assertEqual(patch.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        # El PATCH existe pero solo el administrador puede dar de alta/baja.
+        self.assertEqual(patch.status_code, status.HTTP_403_FORBIDDEN)
+        # La matrícula no se borra: la baja es cambiar el estado.
         self.assertEqual(delete.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
 
     def test_student_cannot_update_or_delete_nota(self):
@@ -389,3 +391,208 @@ class StudentProfileAndPermissionTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res.data["id_std"], self.student.id_std)
         self.assertEqual(res.data["curso_creditos"], 2)
+
+
+class SoftDeleteTests(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            username="admin_sd", email="admin_sd@example.com", password="AdminPass123!"
+        )
+        self.student_user = User.objects.create_user(
+            username="std_sd", email="std_sd@example.com", password="StudentPass123!"
+        )
+        self.other_user = User.objects.create_user(
+            username="std_sd2", email="std_sd2@example.com", password="StudentPass123!"
+        )
+        self.tutor_user = User.objects.create_user(
+            username="tutor_sd", email="tutor_sd@example.com", password="TutorPass123!"
+        )
+        self.student = Student.objects.create(
+            first_name="Soft", last_name="Student", user=self.student_user
+        )
+        self.other_student = Student.objects.create(
+            first_name="Other", last_name="Student", user=self.other_user
+        )
+        self.tutor = Tutor.objects.create(
+            first_name="Soft", last_name="Tutor", user=self.tutor_user
+        )
+        self.curso = Curso.objects.create(
+            codigo_curso="SD101",
+            nombre_curso="Soft Delete",
+            year_curso=2026,
+            semestre_curso=1,
+            creditos_curso=4,
+            id_tutor=self.tutor,
+        )
+        self.matricula = Matricula.objects.create(
+            id_std=self.student, id_curso=self.curso, semestre=1, estado="ACTIVA"
+        )
+        self.nota = Nota.objects.create(
+            id_matricula=self.matricula, parcial_1=70, parcial_2=80, examen_final=90
+        )
+
+    def test_delete_student_is_soft_and_cascades(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.delete(reverse("students-detail", args=[self.student.id_std]))
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+
+        # La fila sigue en la base, solo marcada.
+        self.assertTrue(Student.all_objects.filter(pk=self.student.pk).exists())
+        self.assertFalse(Student.objects.filter(pk=self.student.pk).exists())
+        self.student.refresh_from_db()
+        self.assertIsNotNone(self.student.deleted_at)
+
+        # Cascada lógica hacia matrícula y nota.
+        self.matricula.refresh_from_db()
+        self.nota.refresh_from_db()
+        self.assertIsNotNone(self.matricula.deleted_at)
+        self.assertIsNotNone(self.nota.deleted_at)
+
+        listing = self.client.get(reverse("students-list"))
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        ids = [row["id_std"] for row in listing.data]
+        self.assertNotIn(self.student.id_std, ids)
+
+    def test_delete_curso_is_soft_and_cascades(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.delete(reverse("cursos-detail", args=[self.curso.id_curso]))
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.curso.refresh_from_db()
+        self.matricula.refresh_from_db()
+        self.nota.refresh_from_db()
+        self.assertIsNotNone(self.curso.deleted_at)
+        self.assertIsNotNone(self.matricula.deleted_at)
+        self.assertIsNotNone(self.nota.deleted_at)
+        self.assertFalse(Curso.objects.filter(pk=self.curso.pk).exists())
+
+    def test_delete_nota_is_soft(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(reverse("nota-anular", args=[self.nota.id_nota]))
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.assertTrue(Nota.all_objects.filter(pk=self.nota.pk).exists())
+        self.assertFalse(Nota.objects.filter(pk=self.nota.pk).exists())
+
+    def test_restore_brings_record_back_to_lists(self):
+        self.client.force_authenticate(user=self.admin)
+        self.client.delete(reverse("students-detail", args=[self.student.id_std]))
+
+        res = self.client.post(reverse("students-restore", args=[self.student.id_std]))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        self.student.refresh_from_db()
+        self.assertIsNone(self.student.deleted_at)
+        listing = self.client.get(reverse("students-list"))
+        ids = [row["id_std"] for row in listing.data]
+        self.assertIn(self.student.id_std, ids)
+
+        # Restaurar el estudiante no revive sus matrículas: se hacen una por una.
+        self.matricula.refresh_from_db()
+        self.assertIsNotNone(self.matricula.deleted_at)
+
+    def test_only_admin_can_restore(self):
+        self.client.force_authenticate(user=self.admin)
+        self.client.delete(reverse("students-detail", args=[self.student.id_std]))
+
+        self.client.force_authenticate(user=self.student_user)
+        res = self.client.post(reverse("students-restore", args=[self.student.id_std]))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_include_deleted_is_admin_only(self):
+        self.client.force_authenticate(user=self.admin)
+        self.client.delete(reverse("students-detail", args=[self.other_student.id_std]))
+
+        alive = self.client.get(reverse("students-list"))
+        alive_ids = [row["id_std"] for row in alive.data]
+        self.assertNotIn(self.other_student.id_std, alive_ids)
+
+        everything = self.client.get(reverse("students-list"), {"include_deleted": "1"})
+        all_ids = [row["id_std"] for row in everything.data]
+        self.assertIn(self.other_student.id_std, all_ids)
+
+        # Un estudiante no puede ver eliminados aunque pida el parámetro.
+        self.client.force_authenticate(user=self.student_user)
+        as_student = self.client.get(reverse("students-list"), {"include_deleted": "1"})
+        self.assertEqual(as_student.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(as_student.data), 1)
+        self.assertEqual(as_student.data[0]["id_std"], self.student.id_std)
+
+    def test_delete_user_deactivates_instead_of_removing(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.delete(reverse("register-detail", args=[self.other_user.id]))
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.assertTrue(User.objects.filter(pk=self.other_user.pk).exists())
+        self.other_user.refresh_from_db()
+        self.assertFalse(self.other_user.is_active)
+
+    def test_non_admin_cannot_delete_student(self):
+        self.client.force_authenticate(user=self.student_user)
+        res = self.client.delete(reverse("students-detail", args=[self.student.id_std]))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_non_admin_cannot_delete_user(self):
+        self.client.force_authenticate(user=self.student_user)
+        res = self.client.delete(reverse("register-detail", args=[self.student_user.id]))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_deactivate_and_reactivate_matricula(self):
+        self.client.force_authenticate(user=self.admin)
+        url = reverse("matriculas-detail", args=[self.matricula.id_matricula])
+
+        baja = self.client.patch(url, {"estado": "INACTIVA"}, format="json")
+        self.assertEqual(baja.status_code, status.HTTP_200_OK)
+        self.matricula.refresh_from_db()
+        self.assertEqual(self.matricula.estado, "INACTIVA")
+        # Sigue existiendo: la baja no borra.
+        self.assertTrue(Matricula.objects.filter(pk=self.matricula.pk).exists())
+
+        alta = self.client.patch(url, {"estado": "ACTIVA"}, format="json")
+        self.assertEqual(alta.status_code, status.HTTP_200_OK)
+        self.matricula.refresh_from_db()
+        self.assertEqual(self.matricula.estado, "ACTIVA")
+
+    def test_reenroll_reactivates_inactive_matricula(self):
+        self.client.force_authenticate(user=self.admin)
+        self.client.patch(
+            reverse("matriculas-detail", args=[self.matricula.id_matricula]),
+            {"estado": "INACTIVA"},
+            format="json",
+        )
+
+        self.client.force_authenticate(user=self.student_user)
+        res = self.client.post(
+            reverse("matriculas-list"),
+            {
+                "id_std": self.student.id_std,
+                "id_curso": self.curso.id_curso,
+                "semestre": 1,
+                "estado": "ACTIVA",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["id_matricula"], self.matricula.id_matricula)
+        self.matricula.refresh_from_db()
+        self.assertEqual(self.matricula.estado, "ACTIVA")
+        self.assertEqual(
+            Matricula.objects.filter(
+                id_std=self.student, id_curso=self.curso, semestre=1
+            ).count(),
+            1,
+        )
+
+    def test_duplicate_active_matricula_rejected(self):
+        self.client.force_authenticate(user=self.student_user)
+        res = self.client.post(
+            reverse("matriculas-list"),
+            {
+                "id_std": self.student.id_std,
+                "id_curso": self.curso.id_curso,
+                "semestre": 1,
+                "estado": "ACTIVA",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
