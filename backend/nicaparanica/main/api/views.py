@@ -134,7 +134,7 @@ class MatriculaViewSet(viewsets.ModelViewSet):
         if hasattr(user, "student_profile"):
             serializer.save(id_std=user.student_profile)
             return
-        raise PermissionDenied("No tienes permisos para crear matr?culas.")
+        raise PermissionDenied("No tienes permisos para crear matrículas.")
 
 class NotaViewSet(viewsets.ModelViewSet):
     serializer_class = NotaSerializer
@@ -162,7 +162,7 @@ class NotaViewSet(viewsets.ModelViewSet):
             serializer.save()
             return
 
-        raise PermissionDenied("No tienes permisos para crear notas para esta matr?cula.")
+        raise PermissionDenied("No tienes permisos para crear notas para esta matrícula.")
 
     def perform_update(self, serializer):
         user = self.request.user

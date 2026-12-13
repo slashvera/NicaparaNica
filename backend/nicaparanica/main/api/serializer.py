@@ -40,14 +40,14 @@ class UserSerializer(serializers.ModelSerializer):
 
         # On create, password is required
         if self.instance is None and not password:
-            raise serializers.ValidationError({"password": "La contrase?a es obligatoria."})
+            raise serializers.ValidationError({"password": "La contraseña es obligatoria."})
 
         # If either password field is provided, require both and match
         if password or confirm:
             if not password or not confirm:
-                raise serializers.ValidationError({"confirm_password": "Debes confirmar la contrase?a."})
+                raise serializers.ValidationError({"confirm_password": "Debes confirmar la contraseña."})
             if password != confirm:
-                raise serializers.ValidationError({"password": "Las contrase?as no coinciden."})
+                raise serializers.ValidationError({"password": "Las contraseñas no coinciden."})
 
         return data
 
@@ -67,10 +67,10 @@ class UserSerializer(serializers.ModelSerializer):
         return instance
 
 class StudentSerializer(serializers.ModelSerializer):
-    # Exponemos tambi?n el email del usuario vinculado
+    # Exponemos también el email del usuario vinculado
     user_email = serializers.EmailField(source="user.email", read_only=True)
     username = serializers.CharField(source="user.username", read_only=True)
-    # A?adimos este campo para obtener el texto legible
+    # Añadimos este campo para obtener el texto legible
     gender_display = serializers.CharField(source="get_gender_display", read_only=True)
 
     class Meta:
@@ -141,7 +141,7 @@ class TutorSerializer(serializers.ModelSerializer):
 class CursoSerializer(serializers.ModelSerializer):
     def validate_year_curso(self, value):
         if value < 2000 or value > 2100:
-            raise serializers.ValidationError("El a?o del curso debe estar entre 2000 y 2100.")
+            raise serializers.ValidationError("El año del curso debe estar entre 2000 y 2100.")
         return value
 
     def validate_semestre_curso(self, value):
